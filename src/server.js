@@ -25,6 +25,7 @@ const SEC = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   'x-frame-options': 'DENY',
+  'strict-transport-security': 'max-age=31536000',
 };
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...SEC } });
 
@@ -39,6 +40,12 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     const path = url.pathname;
+
+    // Always use HTTPS: the sign-in cookie is Secure-only, so plain http can never log in.
+    if (url.protocol === 'http:') {
+      url.protocol = 'https:';
+      return new Response(null, { status: 301, headers: { location: url.toString() } });
+    }
 
     if (path === '/login' && req.method === 'POST') {
       const form = await req.formData();
