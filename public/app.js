@@ -24,6 +24,7 @@ const MARGIN = 0.5;
 const SNAP = 0.125;
 const SEAT_R = 0.17;
 const PX = 96; // screen px per inch at 100%
+const SHEET_CLOSE = '<button class="sheet-x m-only" data-act="close-sheet" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>';
 const TYPE_NAMES = { round: 'Round table', rect: 'Table', row: 'Row of seats', seat: 'Single seat', area: 'Area', text: 'Text label' };
 const COLORS = {
   ink: '#1d2433', ink2: '#5a6372', ink3: '#97a0ad',
@@ -235,7 +236,8 @@ function chairSVG(s, i, name, hit) {
   if (hit) out += `<rect x="${-d / 2 - 0.07}" y="${-w / 2 - 0.07}" width="${d + 0.14}" height="${w + 0.14}" rx="0.11" transform="${tf}" fill="${COLORS.hit}" opacity="0.6"/>`;
   // seat cushion + backrest on the side away from the table
   out += `<g transform="${tf}" class="seat-c" data-seat="${i}">
-    <rect x="${-d / 2}" y="${-w / 2}" width="${d}" height="${w}" rx="0.065" fill="${filled ? COLORS.seatFill : COLORS.seat}" stroke="${filled ? COLORS.seatFill : COLORS.seatStroke}" stroke-width="0.014"/>
+    <rect x="${-d / 2 - 0.06}" y="${-w / 2 - 0.08}" width="${d + 0.12}" height="${w + 0.16}" fill="transparent"/>
+    <rect class="cushion" x="${-d / 2}" y="${-w / 2}" width="${d}" height="${w}" rx="0.065" fill="${filled ? COLORS.seatFill : COLORS.seat}" stroke="${filled ? COLORS.seatFill : COLORS.seatStroke}" stroke-width="0.014"/>
     <rect x="${d / 2 - 0.05}" y="${-w / 2 + 0.03}" width="0.035" height="${w - 0.06}" rx="0.017" fill="${filled ? COLORS.gold : COLORS.seatStroke}" opacity="${filled ? 0.95 : 0.55}" pointer-events="none"/>
   </g>`;
   if (filled) out += `<text x="${r3(s.x - s.nx * 0.015)}" y="${r3(s.y - s.ny * 0.015)}" dy="0.36em" font-size="0.085" font-weight="600" letter-spacing="0.004" fill="#fff" text-anchor="middle" pointer-events="none">${esc(initials(name))}</text>`;
@@ -321,6 +323,9 @@ function chartSVG(c, opts = {}) {
 function renderCanvas() {
   $('#paper-wrap').innerHTML = chartSVG(chart());
   $('#btn-zoom-fit').textContent = Math.round(zoom * 100) + '%';
+  $('#empty').hidden = chart().items.length > 0;
+  renderCtxBar();
+  positionSeatPop();
 }
 
 function seatStats(c) {
@@ -333,7 +338,8 @@ function seatStats(c) {
 }
 
 function renderSidebar() {
-  $('#chart-list').innerHTML = state.charts.map(c => {
+  $('#cur-chart-name').textContent = chart().name || 'Untitled';
+  $('#chart-list').innerHTML = $('#chart-list-m').innerHTML = state.charts.map(c => {
     const st = seatStats(c);
     return `<li data-chart="${c.id}" class="${c.id === state.currentId ? 'active' : ''}">
       <svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="12" r="3"/></svg>
@@ -376,13 +382,13 @@ function renderInspector() {
   if (it.seats) {
     const filled = it.seats.filter(s => (s || '').trim()).length;
     parts.push('<hr class="divider">');
-    parts.push(`<div class="field"><span class="lbl">Guests <span class="seat-count" style="color:var(--ink-3);font-weight:400">· ${filled} of ${it.seats.length} seated</span></span><div class="seat-list">${it.seats.map((n, i) => `
+    parts.push(`<div class="field"><div class="lbl-row"><span class="lbl">Guests <span class="seat-count">· ${filled} of ${it.seats.length} seated</span></span><button class="link-btn" data-act="paste">Paste a list</button></div><div class="seat-list">${it.seats.map((n, i) => `
       <div class="seat-row ${(n || '').trim() ? 'filled' : ''}" data-row="${i}"><span class="num">${i + 1}</span><input class="inp" data-seat-name="${i}" value="${esc(n || '')}" placeholder="Guest name"></div>`).join('')}</div></div>`);
   }
   parts.push('<hr class="divider">');
   parts.push(`<div class="btn-row"><button class="btn sm" data-act="dup">Duplicate</button>${it.seats && it.seats.length > 1 ? '<button class="btn sm" data-act="clear-item">Clear names</button>' : ''}<button class="btn sm danger" data-act="del">Delete</button></div>`);
 
-  el.innerHTML = `<div class="insp-head"><div class="kind">${TYPE_NAMES[it.type]}</div><h2>${esc(itemDisplayName(it))}</h2></div><div class="insp-body">${parts.join('')}</div>`;
+  el.innerHTML = `<div class="insp-head">${SHEET_CLOSE}<div class="kind">${TYPE_NAMES[it.type]}</div><h2>${esc(itemDisplayName(it))}</h2></div><div class="insp-body">${parts.join('')}</div>`;
 }
 
 function chartInspector() {
@@ -392,7 +398,7 @@ function chartInspector() {
   const guests = [];
   c.items.forEach(it => (it.seats || []).forEach((n, i) => { if ((n || '').trim()) guests.push({ name: n.trim(), where: itemDisplayName(it), id: it.id, i }); }));
   guests.sort((a, b) => a.name.localeCompare(b.name));
-  return `<div class="insp-head"><div class="kind">Chart settings</div><h2>${esc(c.name || 'Untitled')}</h2></div>
+  return `<div class="insp-head">${SHEET_CLOSE}<div class="kind">Chart settings</div><h2>${esc(c.name || 'Untitled')}</h2></div>
   <div class="insp-body">
     <div class="field"><label>Chart name</label><input class="inp" data-chart-field="name" value="${esc(c.name)}"></div>
     <div class="field"><label>Printed title</label><input class="inp" data-chart-field="title" value="${esc(c.title)}" placeholder="e.g. Smith–Jones Wedding"></div>
@@ -403,7 +409,7 @@ function chartInspector() {
     <div class="stats"><div class="stat"><b>${st.tables}</b><span>Tables</span></div><div class="stat"><b>${st.seats}</b><span>Seats</span></div><div class="stat"><b>${st.seats - st.filled}</b><span>Open</span></div></div>
     <div class="field"><span class="lbl">${st.filled} ${st.filled === 1 ? "guest" : "guests"} seated · ${pct}%</span><div class="meter"><i style="width:${pct}%"></i></div></div>
     ${guests.length ? `<div class="field"><span class="lbl">Guest list</span><div class="guest-list">${guests.map(g => `<div data-goto="${g.id}" data-i="${g.i}"><span>${esc(g.name)}</span><span>${esc(g.where)}</span></div>`).join('')}</div></div>`
-      : `<p class="muted">Add a table from the left panel, then select it to enter guest names. Select nothing to return to these chart settings.</p>`}
+      : `<p class="muted">No guests yet. Tap any seat on the chart to type a name, or select a table and use “Paste a list”.</p>`}
     <hr class="divider">
     <div class="btn-row"><button class="btn sm" data-act="dup-chart">Duplicate chart</button><button class="btn sm danger" data-act="del-chart">Delete chart</button></div>
   </div>`;
@@ -433,15 +439,17 @@ function freeSpot(it) {
   }
   it.x = snap(cx); it.y = snap(cy);
 }
-function addItem(type) {
+function addItem(type, at) {
   const it = { id: uid(), type, x: 0, y: 0, rot: 0 };
   if (type === 'rect') { it.label = 'Table ' + nextTableNumber(); it.seats = Array(8).fill(''); it.ends = false; }
   if (type === 'row') { it.label = ''; it.seats = Array(6).fill(''); }
   if (type === 'seat') { it.seats = ['']; }
   if (type === 'area') { it.label = 'Stage'; it.w = 3; it.h = 1.25; }
   if (type === 'text') { it.text = 'Label'; it.size = 18; it.bold = true; }
-  freeSpot(it);
+  if (at) { it.x = snap(at.x); it.y = snap(at.y); keepOnPage(it); } else freeSpot(it);
   mutate(() => { chart().items.push(it); sel = it.id; });
+  if (isMobile()) closeSheet();
+  scrollItemIntoView(it);
 }
 function keepOnPage(it) {
   const [W, H] = paperDims(chart()), b = bbox(it);
@@ -460,7 +468,7 @@ function svgPoint(e) {
 $('#paper-wrap').addEventListener('pointerdown', e => {
   const g = e.target.closest('.item');
   if (!g) {
-    if (e.target.closest('svg')) { if (sel) { sel = null; renderCanvas(); renderInspector(); } }
+    if (e.target.closest('svg')) { closeSeatPop(); if (sel) { sel = null; renderCanvas(); renderInspector(); if (isMobile()) closeSheet(); } }
     return;
   }
   e.preventDefault();
@@ -468,10 +476,11 @@ $('#paper-wrap').addEventListener('pointerdown', e => {
   const changed = sel !== id;
   sel = id;
   const p = svgPoint(e);
-  drag = { id, sx: p.x, sy: p.y, ox: it.x, oy: it.y, moved: false, pre: JSON.stringify(state), pointer: e.pointerId };
+  const seatEl = e.target.closest('.seat-c');
+  drag = { id, sx: p.x, sy: p.y, ox: it.x, oy: it.y, moved: false, pre: JSON.stringify(state), pointer: e.pointerId, seat: seatEl ? +seatEl.dataset.seat : null };
+  if (seatPop && seatPop.id !== id) closeSeatPop();
   if (changed) { renderCanvas(); renderInspector(); }
-  const seatIdx = e.target.dataset.seat;
-  if (seatIdx !== undefined) highlightSeatRow(+seatIdx, false);
+  if (drag.seat !== null) highlightSeatRow(drag.seat, false);
 });
 window.addEventListener('pointermove', e => {
   if (!drag) return;
@@ -479,21 +488,24 @@ window.addEventListener('pointermove', e => {
   const p = svgPoint(e);
   const dx = p.x - drag.sx, dy = p.y - drag.sy;
   if (!drag.moved && Math.hypot(dx, dy) < 0.04) return;
-  if (!drag.moved) { drag.moved = true; undoStack.push(drag.pre); redoStack = []; updateUndoButtons(); }
+  if (!drag.moved) { drag.moved = true; undoStack.push(drag.pre); redoStack = []; updateUndoButtons(); closeSeatPop(); document.body.classList.add('dragging'); }
   it.x = snap(drag.ox + dx); it.y = snap(drag.oy + dy);
   keepOnPage(it);
   renderCanvas();
 });
 window.addEventListener('pointerup', () => {
   if (!drag) return;
-  if (drag.moved) save();
-  drag = null;
+  const d = drag; drag = null;
+  document.body.classList.remove('dragging');
+  if (d.moved) { save(); renderCtxBar(); }
+  else if (d.seat !== null) openSeatPop(d.id, d.seat);
 });
+window.addEventListener('pointercancel', () => { if (drag) { if (drag.moved) save(); drag = null; document.body.classList.remove('dragging'); renderCtxBar(); } });
 $('#paper-wrap').addEventListener('dblclick', e => {
   const c = e.target.closest('.seat-c');
   const g = e.target.closest('.item');
-  if (c) highlightSeatRow(+c.dataset.seat, true);
-  else if (g) { const inp = $('#inspector [data-field="label"], #inspector [data-field="text"]'); if (inp) { inp.focus(); inp.select(); } }
+  if (c) return;
+  if (g) { const inp = $('#inspector [data-field="label"], #inspector [data-field="text"]'); if (inp) { inp.focus(); inp.select(); } }
 });
 function highlightSeatRow(i, focus) {
   const row = $(`#inspector [data-row="${i}"]`);
@@ -572,7 +584,9 @@ insp.addEventListener('click', e => {
   switch (b.dataset.act) {
     case 'dup': duplicateSel(); break;
     case 'del': deleteSel(); break;
-    case 'clear-item': if (confirm('Clear all guest names at this table?')) mutate(() => { it.seats = it.seats.map(() => ''); }); break;
+    case 'clear-item': mutate(() => { it.seats = it.seats.map(() => ''); }); toast(`Cleared names at ${itemDisplayName(it)}`, true); break;
+    case 'paste': openPaste(); break;
+    case 'close-sheet': closeSheet(); break;
     case 'dup-chart': {
       const c = JSON.parse(JSON.stringify(chart()));
       c.id = uid(); c.name = (c.name || 'Chart') + ' (copy)';
@@ -583,8 +597,9 @@ insp.addEventListener('click', e => {
     }
     case 'del-chart': {
       if (state.charts.length === 1) { alert('You need at least one chart. Create another chart first, or clear this one.'); break; }
-      if (!confirm(`Delete “${chart().name}”? You can undo this with Ctrl+Z.`)) break;
+      const gone = chart().name;
       mutate(() => { const i = state.charts.indexOf(chart()); state.charts.splice(i, 1); state.currentId = state.charts[Math.max(0, i - 1)].id; sel = null; });
+      closeSheet(); toast(`Deleted “${gone}”`, true);
       fitZoom();
       break;
     }
@@ -607,23 +622,31 @@ function duplicateSel() {
   mutate(() => { chart().items.push(c); sel = c.id; });
 }
 function deleteSel() {
-  if (!sel) return;
+  const it = sel && findItem(sel); if (!it) return;
+  const name = itemDisplayName(it);
+  closeSeatPop();
   mutate(() => { chart().items = chart().items.filter(i => i.id !== sel); sel = null; });
+  if (isMobile()) closeSheet();
+  toast(`Deleted ${name}`, true);
 }
 
 /* ---------------- Sidebar & toolbar ---------------- */
-$('#chart-list').addEventListener('click', e => {
+[$('#chart-list'), $('#chart-list-m')].forEach(l => l.addEventListener('click', e => {
   const li = e.target.closest('[data-chart]'); if (!li) return;
+  closeModal('charts-modal'); closeSeatPop();
   if (state.currentId === li.dataset.chart) { sel = null; renderAll(); return; }
   state.currentId = li.dataset.chart; sel = null; save(); renderAll(); fitZoom();
-});
-$('#btn-new-chart').addEventListener('click', () => {
+}));
+$$('[data-new-chart]').forEach(b => b.addEventListener('click', () => {
+  closeModal('charts-modal');
   const c = newChart('Seating Chart ' + (state.charts.length + 1));
   mutate(() => { state.charts.push(c); state.currentId = c.id; sel = null; });
   fitZoom();
-  setTimeout(() => { const i = $('[data-chart-field="name"]'); if (i) { i.focus(); i.select(); } }, 0);
-});
-$$('.palette [data-add]').forEach(b => b.addEventListener('click', () => addItem(b.dataset.add)));
+  openSheet();
+  setTimeout(() => { const i = $('[data-chart-field="name"]'); if (i) { i.focus(); i.select(); } }, 50);
+}));
+$$('[data-add]').forEach(b => b.addEventListener('click', () => addItem(b.dataset.add)));
+$$('[data-add-empty]').forEach(b => b.addEventListener('click', () => addItem(b.dataset.addEmpty)));
 $('#btn-undo').addEventListener('click', undo);
 $('#btn-redo').addEventListener('click', redo);
 $('#btn-zoom-in').addEventListener('click', () => setZoom(zoom * 1.2));
@@ -648,7 +671,7 @@ function setZoom(z) {
   const stage = $('#stage');
   const cx = (stage.scrollLeft + stage.clientWidth / 2) / stage.scrollWidth;
   const cy = (stage.scrollTop + stage.clientHeight / 2) / stage.scrollHeight;
-  zoom = clamp(z, 0.25, 4);
+  zoom = clamp(z, 0.15, 4);
   renderCanvas();
   stage.scrollLeft = cx * stage.scrollWidth - stage.clientWidth / 2;
   stage.scrollTop = cy * stage.scrollHeight - stage.clientHeight / 2;
@@ -656,8 +679,9 @@ function setZoom(z) {
 function fitZoom() {
   const stage = $('#stage');
   const [W, H] = paperDims(chart());
-  const z = Math.min((stage.clientWidth - 80) / (W * PX), (stage.clientHeight - 80) / (H * PX));
-  zoom = clamp(Math.floor(z * 20) / 20, 0.25, 4);
+  const pad = isMobile() ? 28 : 88;
+  const z = Math.min((stage.clientWidth - pad) / (W * PX), (stage.clientHeight - pad) / (H * PX));
+  zoom = clamp(Math.floor(z * 20) / 20, 0.15, 4);
   renderCanvas();
 }
 $('#stage').addEventListener('wheel', e => {
@@ -683,9 +707,11 @@ menu.addEventListener('click', e => {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   if (a === 'import') $('#import-file').click();
+  if (a === 'chart-settings') { sel = null; closeSeatPop(); renderAll(); openSheet(); }
   if (a === 'logout') { pushToServer().finally(() => { location.href = '/logout'; }); }
   if (a === 'clear-names') {
-    if (confirm(`Clear every guest name in “${chart().name}”? You can undo this.`)) mutate(() => chart().items.forEach(it => { if (it.seats) it.seats = it.seats.map(() => ''); }));
+    mutate(() => chart().items.forEach(it => { if (it.seats) it.seats = it.seats.map(() => ''); }));
+    toast('Cleared all guest names', true);
   }
 });
 $('#import-file').addEventListener('change', async e => {
@@ -715,9 +741,11 @@ document.addEventListener('keydown', e => {
   if (mod && e.key.toLowerCase() === 'y' && !inField) { e.preventDefault(); redo(); return; }
   if (mod && e.key.toLowerCase() === 'p') { e.preventDefault(); openPrint(); return; }
   if (inField) { if (e.key === 'Escape') e.target.blur(); if (e.key === 'Enter' && e.target.dataset.seatName !== undefined) { const n = $(`#inspector [data-seat-name="${+e.target.dataset.seatName + 1}"]`); if (n) { n.focus(); n.select(); } else e.target.blur(); } return; }
-  if (!$('#print-modal').hidden) { if (e.key === 'Escape') closePrint(); return; }
+  const openModal = $$('.modal-backdrop').find(m => !m.hidden);
+  if (openModal) { if (e.key === 'Escape') closeModal(openModal.id); return; }
+  if (e.key === '/' && !mod) { e.preventDefault(); $('#search').focus(); return; }
   const it = sel && findItem(sel);
-  if (e.key === 'Escape') { sel = null; renderCanvas(); renderInspector(); return; }
+  if (e.key === 'Escape') { closeSeatPop(); sel = null; renderCanvas(); renderInspector(); closeSheet(); return; }
   if (!it) return;
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSel(); return; }
   if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSel(); return; }
@@ -767,10 +795,9 @@ function openPrint() {
   $('#print-modal').hidden = false;
   $('#print-go').focus();
 }
-function closePrint() { $('#print-modal').hidden = true; }
+function closePrint() { closeModal('print-modal'); }
 $('#btn-print').addEventListener('click', openPrint);
 $('#print-cancel').addEventListener('click', closePrint);
-$('#print-modal').addEventListener('click', e => { if (e.target.id === 'print-modal') closePrint(); });
 $('#print-go').addEventListener('click', () => {
   const which = $('input[name="print-which"]:checked').value;
   buildPrint(which, $('#print-index').checked);
@@ -779,6 +806,247 @@ $('#print-go').addEventListener('click', () => {
 });
 window.addEventListener('beforeprint', () => { if (!$('#print-root').innerHTML) buildPrint('current', false); });
 window.addEventListener('afterprint', () => { $('#print-root').innerHTML = ''; });
+
+/* ============================================================
+   Modern UX layer: contextual toolbar, tap-to-name seats,
+   toasts with undo, sheets/modals, drag-to-place, pinch zoom.
+   ============================================================ */
+const isMobile = () => matchMedia('(max-width: 820px)').matches;
+const ICONS = {
+  minus: '<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>',
+  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  rotate: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>',
+  copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
+  trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
+  list: '<svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg>',
+  sliders: '<svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
+  chevL: '<svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>',
+  chevR: '<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>',
+  x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>',
+};
+
+/* ---- Toasts ---- */
+function toast(msg, withUndo) {
+  const box = $('#toasts');
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.innerHTML = `<span>${esc(msg)}</span>${withUndo ? '<button>Undo</button>' : ''}`;
+  if (withUndo) t.querySelector('button').addEventListener('click', () => { undo(); t.remove(); });
+  box.appendChild(t);
+  while (box.children.length > 3) box.firstChild.remove();
+  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 250); }, 5000);
+}
+
+/* ---- Modals & mobile sheet ---- */
+function openModal(id) { const m = $('#' + id); m.hidden = false; }
+function closeModal(id) { const m = $('#' + id); if (m) m.hidden = true; }
+$$('.modal-backdrop').forEach(m => m.addEventListener('click', e => {
+  if (e.target === m || e.target.closest('[data-close]')) closeModal(m.id);
+}));
+$('#charts-modal').addEventListener('click', e => {
+  if (e.target.closest('[data-act="chart-settings"]')) { closeModal('charts-modal'); sel = null; closeSeatPop(); renderAll(); openSheet(); }
+});
+function openSheet() { if (isMobile()) document.body.classList.add('sheet-open'); }
+function closeSheet() { document.body.classList.remove('sheet-open'); }
+$('#sheet-backdrop').addEventListener('click', closeSheet);
+$('#btn-charts').addEventListener('click', () => openModal('charts-modal'));
+
+/* ---- Contextual toolbar above the selected item ---- */
+function renderCtxBar() {
+  const bar = $('#ctx-bar');
+  const it = sel && findItem(sel);
+  if (!it || drag?.moved) { bar.hidden = true; return; }
+  const b = [];
+  if (['rect', 'row'].includes(it.type)) {
+    b.push(`<div class="cb-step"><button data-ctx="minus" title="Remove a seat" aria-label="Remove a seat">${ICONS.minus}</button><span><b>${it.seats.length}</b> seats</span><button data-ctx="plus" title="Add a seat" aria-label="Add a seat">${ICONS.plus}</button></div><i class="cb-sep"></i>`);
+    b.push(`<button data-ctx="names" title="Add names from a list">${ICONS.list}<span class="cb-lbl">Names</span></button>`);
+  }
+  if (!['seat', 'round'].includes(it.type)) b.push(`<button data-ctx="rotate" title="Rotate (R)" aria-label="Rotate">${ICONS.rotate}</button>`);
+  b.push(`<button data-ctx="dup" title="Duplicate (Ctrl+D)" aria-label="Duplicate">${ICONS.copy}</button>`);
+  b.push(`<button data-ctx="details" class="m-only" title="Details" aria-label="Details">${ICONS.sliders}</button>`);
+  b.push(`<i class="cb-sep"></i><button data-ctx="del" class="danger" title="Delete (Del)" aria-label="Delete">${ICONS.trash}</button>`);
+  bar.innerHTML = b.join('');
+  bar.hidden = false;
+  placeCtxBar();
+}
+function placeCtxBar() {
+  const bar = $('#ctx-bar');
+  if (bar.hidden || !sel) return;
+  const g = $(`#paper-wrap .item[data-id="${sel}"]`);
+  if (!g) { bar.hidden = true; return; }
+  const r = g.getBoundingClientRect(), st = $('#stage').getBoundingClientRect();
+  const bw = bar.offsetWidth, bh = bar.offsetHeight;
+  if (!bw) return; // currently hidden by CSS; re-placed when shown
+  let x = r.left + r.width / 2 - bw / 2;
+  let y = r.top - bh - 12;
+  if (y < st.top + 8) y = r.bottom + 12;
+  x = clamp(x, st.left + 8, st.right - bw - 8);
+  y = clamp(y, st.top + 8, st.bottom - bh - 8);
+  const offscreen = r.bottom < st.top || r.top > st.bottom || r.right < st.left || r.left > st.right;
+  bar.style.visibility = offscreen ? 'hidden' : '';
+  bar.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+}
+$('#ctx-bar').addEventListener('click', e => {
+  const btn = e.target.closest('[data-ctx]'); if (!btn) return;
+  const it = sel && findItem(sel); if (!it) return;
+  switch (btn.dataset.ctx) {
+    case 'minus': mutate(() => setSeatCount(it, it.seats.length - 1, false)); break;
+    case 'plus': mutate(() => setSeatCount(it, it.seats.length + 1, false)); break;
+    case 'names': openPaste(); break;
+    case 'rotate': mutate(() => { it.rot = ((it.rot || 0) + 15) % 360; }); break;
+    case 'dup': duplicateSel(); break;
+    case 'del': deleteSel(); break;
+    case 'details': openSheet(); break;
+  }
+});
+
+/* ---- Tap a seat to type a name, right on the chart ---- */
+let seatPop = null; // { id, i, snapped }
+function openSeatPop(id, i) {
+  const it = findItem(id); if (!it || !it.seats || i < 0 || i >= it.seats.length) return;
+  seatPop = { id, i, snapped: seatPop && seatPop.id === id ? seatPop.snapped : false };
+  const pop = $('#seat-pop');
+  pop.innerHTML = `
+    <div class="sp-head"><span class="sp-where">${esc(itemDisplayName(it))}</span><span class="sp-seat">Seat ${i + 1} of ${it.seats.length}</span><button class="sp-x" data-sp="close" aria-label="Close">${ICONS.x}</button></div>
+    <div class="sp-field"><input id="sp-input" class="inp" value="${esc(it.seats[i] || '')}" placeholder="Guest name" autocomplete="off" autocapitalize="words" enterkeyhint="next"><button class="sp-clear" data-sp="clear" aria-label="Clear name" ${it.seats[i] ? '' : 'hidden'}>${ICONS.x}</button></div>
+    <div class="sp-foot"><button class="btn sm" data-sp="prev" ${i === 0 ? 'disabled' : ''}>${ICONS.chevL}Prev</button><button class="btn sm" data-sp="next" ${i === it.seats.length - 1 ? 'disabled' : ''}>Next${ICONS.chevR}</button><button class="btn sm primary" data-sp="close">${ICONS.check}Done</button></div>`;
+  pop.hidden = false;
+  document.body.classList.add('seat-editing');
+  positionSeatPop();
+  const inp = $('#sp-input');
+  inp.focus({ preventScroll: true }); inp.select();
+}
+function closeSeatPop() {
+  if (!seatPop) return;
+  seatPop = null;
+  $('#seat-pop').hidden = true;
+  document.body.classList.remove('seat-editing');
+  requestAnimationFrame(placeCtxBar);
+  $$('#paper-wrap .seat-c.editing').forEach(el => el.classList.remove('editing'));
+}
+function positionSeatPop() {
+  if (!seatPop) return;
+  const pop = $('#seat-pop');
+  const el = $(`#paper-wrap .item[data-id="${seatPop.id}"] .seat-c[data-seat="${seatPop.i}"]`);
+  if (!el) { closeSeatPop(); return; }
+  el.classList.add('editing');
+  if (isMobile()) { pop.style.transform = ''; return; }
+  const r = el.getBoundingClientRect();
+  const pw = pop.offsetWidth, ph = pop.offsetHeight;
+  let x = r.left + r.width / 2 - pw / 2, y = r.bottom + 14;
+  if (y + ph > innerHeight - 12) y = r.top - ph - 14;
+  x = clamp(x, 12, innerWidth - pw - 12); y = clamp(y, 70, innerHeight - ph - 12);
+  pop.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+}
+function setSeatName(value) {
+  const it = seatPop && findItem(seatPop.id); if (!it) return;
+  if (!seatPop.snapped) { snapshot(); seatPop.snapped = true; }
+  it.seats[seatPop.i] = value;
+  const row = $(`#inspector [data-row="${seatPop.i}"]`);
+  if (row) { row.querySelector('input').value = value; row.classList.toggle('filled', !!value.trim()); }
+  const cnt = $('#inspector .seat-count');
+  if (cnt) cnt.textContent = `· ${it.seats.filter(x => (x || '').trim()).length} of ${it.seats.length} seated`;
+  $('#seat-pop .sp-clear').hidden = !value;
+  save(); renderCanvas(); renderSidebar();
+}
+$('#seat-pop').addEventListener('input', e => { if (e.target.id === 'sp-input') setSeatName(e.target.value); });
+$('#seat-pop').addEventListener('keydown', e => {
+  if (e.target.id !== 'sp-input' || !seatPop) return;
+  const it = findItem(seatPop.id);
+  if (e.key === 'Enter' || e.key === 'Tab') {
+    e.preventDefault();
+    const n = seatPop.i + (e.shiftKey ? -1 : 1);
+    if (n >= 0 && n < it.seats.length) openSeatPop(seatPop.id, n); else closeSeatPop();
+  }
+  if (e.key === 'Escape') { e.stopPropagation(); closeSeatPop(); }
+});
+$('#seat-pop').addEventListener('click', e => {
+  const b = e.target.closest('[data-sp]'); if (!b || !seatPop) return;
+  const a = b.dataset.sp;
+  if (a === 'close') closeSeatPop();
+  if (a === 'prev') openSeatPop(seatPop.id, seatPop.i - 1);
+  if (a === 'next') openSeatPop(seatPop.id, seatPop.i + 1);
+  if (a === 'clear') { setSeatName(''); $('#sp-input').value = ''; $('#sp-input').focus(); }
+});
+
+/* ---- Paste a list of names ---- */
+function openPaste() {
+  const it = sel && findItem(sel); if (!it || !it.seats) return;
+  $('#paste-title').textContent = `Add guests to ${itemDisplayName(it)}`;
+  $('#paste-text').value = it.seats.filter(n => (n || '').trim()).join('\n');
+  openModal('paste-modal');
+  setTimeout(() => $('#paste-text').focus(), 30);
+}
+$('#paste-go').addEventListener('click', () => {
+  const it = sel && findItem(sel); if (!it) return;
+  const names = $('#paste-text').value.split(/[\n,;]+/).map(n => n.trim()).filter(Boolean);
+  const max = it.type === 'row' ? 40 : 30;
+  mutate(() => {
+    const n = clamp(Math.max(it.seats.length, names.length), 1, max);
+    it.seats = Array.from({ length: n }, (_, k) => names[k] || '');
+  });
+  closeModal('paste-modal');
+  toast(`${Math.min(names.length, max)} ${names.length === 1 ? 'guest' : 'guests'} added to ${itemDisplayName(it)}`, true);
+});
+
+/* ---- Drag items from the sidebar onto the page ---- */
+$$('.palette [data-add]').forEach(b => b.addEventListener('dragstart', e => {
+  e.dataTransfer.setData('text/x-seating', b.dataset.add);
+  e.dataTransfer.effectAllowed = 'copy';
+}));
+const stageEl = $('#stage');
+stageEl.addEventListener('dragover', e => {
+  if (![...e.dataTransfer.types].includes('text/x-seating')) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; stageEl.classList.add('drop-ok');
+});
+stageEl.addEventListener('dragleave', e => { if (e.target === stageEl) stageEl.classList.remove('drop-ok'); });
+stageEl.addEventListener('drop', e => {
+  const type = e.dataTransfer.getData('text/x-seating'); stageEl.classList.remove('drop-ok');
+  if (!type) return;
+  e.preventDefault();
+  addItem(type, svgPoint(e));
+});
+
+/* ---- Touch: drag items without scrolling, pinch to zoom ---- */
+let pinch = null, pinchRaf = 0;
+const tdist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+stageEl.addEventListener('touchstart', e => {
+  if (e.touches.length === 2) {
+    e.preventDefault();
+    if (drag) { if (drag.moved) save(); drag = null; document.body.classList.remove('dragging'); }
+    pinch = { d: tdist(e.touches), z: zoom };
+  } else if (e.target.closest && e.target.closest('#paper-wrap .item')) {
+    e.preventDefault(); // keep the page still while dragging a table
+  }
+}, { passive: false });
+stageEl.addEventListener('touchmove', e => {
+  if (!pinch || e.touches.length !== 2) return;
+  e.preventDefault();
+  const z = pinch.z * tdist(e.touches) / pinch.d;
+  cancelAnimationFrame(pinchRaf);
+  pinchRaf = requestAnimationFrame(() => setZoom(z));
+}, { passive: false });
+stageEl.addEventListener('touchend', e => { if (e.touches.length < 2) pinch = null; });
+
+/* ---- Keep floating UI attached while scrolling/resizing ---- */
+stageEl.addEventListener('scroll', () => { placeCtxBar(); positionSeatPop(); }, { passive: true });
+window.addEventListener('resize', () => { placeCtxBar(); positionSeatPop(); if (!isMobile()) closeSheet(); });
+function scrollItemIntoView(it) {
+  requestAnimationFrame(() => {
+    const g = $(`#paper-wrap .item[data-id="${it.id}"]`); if (!g) return;
+    const r = g.getBoundingClientRect(), st = stageEl.getBoundingClientRect();
+    if (r.top < st.top || r.bottom > st.bottom || r.left < st.left || r.right > st.right) {
+      stageEl.scrollBy({ left: r.left + r.width / 2 - (st.left + st.width / 2), top: r.top + r.height / 2 - (st.top + st.height / 2), behavior: 'smooth' });
+    }
+  });
+}
+$('#m-zoom-in').addEventListener('click', () => setZoom(zoom * 1.25));
+$('#m-zoom-out').addEventListener('click', () => setZoom(zoom / 1.25));
+$('#m-zoom-fit').addEventListener('click', fitZoom);
+// Selecting something on a phone should not hide it behind the sheet
+document.addEventListener('click', e => { if (!e.target.closest('.menu-wrap')) $('#menu-more').hidden = true; });
+
 
 /* ---------------- Boot ---------------- */
 function starterLayout() {
