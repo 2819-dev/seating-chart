@@ -27,11 +27,11 @@ const PX = 96; // screen px per inch at 100%
 const SHEET_CLOSE = '<button class="sheet-x m-only" data-act="close-sheet" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>';
 const TYPE_NAMES = { round: 'Round table', rect: 'Table', row: 'Row of seats', seat: 'Single seat', area: 'Area', text: 'Text label' };
 const COLORS = {
-  ink: '#1d2433', ink2: '#5a6372', ink3: '#97a0ad',
-  table: '#fbf8f1', tableStroke: '#22324d', gold: '#b8975a',
-  seat: '#ffffff', seatStroke: '#aab2bf', seatFill: '#22324d',
-  area: '#f7f4ee', areaStroke: '#cbbfa5', areaInk: '#7a6d52',
-  sel: '#3b6fd8', hit: '#f5c443',
+  ink: '#0f172a', ink2: '#475569', ink3: '#94a3b8',
+  table: '#f0fdff', tableStroke: '#0891b2', gold: '#67e8f9',
+  seat: '#ffffff', seatStroke: '#b6c2d1', seatFill: '#0891b2',
+  area: '#f5fdff', areaStroke: '#67e8f9', areaInk: '#0e7490',
+  sel: '#06b6d4', hit: '#67e8f9',
 };
 
 /* ---------------- State ---------------- */
