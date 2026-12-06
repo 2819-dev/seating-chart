@@ -15,6 +15,7 @@ function safeEqual(a, b) {
   for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return r === 0;
 }
+const normalize = s => String(s || '').replace(/\s+/g, '').toUpperCase().replace(/O/g, '0');
 function getCookie(req, name) {
   const m = (req.headers.get('cookie') || '').match(new RegExp('(?:^|;\\s*)' + name + '=([^;]+)'));
   return m ? m[1] : null;
@@ -28,7 +29,7 @@ const SEC = {
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...SEC } });
 
 function loginPage(error) {
-  return new Response(FILES['/login.html'].body.replace('<!--ERR-->', error ? '<p class="err">Incorrect password. Please try again.</p>' : ''), {
+  return new Response(FILES['/login.html'].body.replace('<!--ERR-->', error ? '<p class="err">That code didn’t match. Please try again.</p>' : ''), {
     status: error ? 401 : 200,
     headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...SEC },
   });
@@ -41,15 +42,16 @@ export default {
 
     if (path === '/login' && req.method === 'POST') {
       const form = await req.formData();
-      const pw = String(form.get('password') || '');
-      if (!safeEqual(pw, env.APP_PASSWORD)) {
+      const pw = String(form.get('code') || form.get('password') || '');
+      const wantsJson = (req.headers.get('accept') || '').includes('application/json');
+      // Forgiving match: ignores spaces, letter case, and letter O vs zero.
+      if (!safeEqual(normalize(pw), normalize(env.APP_PASSWORD))) {
         await new Promise(r => setTimeout(r, 800)); // slow down guessing
-        return loginPage(true);
+        return wantsJson ? json({ ok: false }, 401) : loginPage(true);
       }
-      return new Response(null, {
-        status: 303,
-        headers: { location: '/', 'set-cookie': `${COOKIE}=${await token(env)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=31536000`, ...SEC },
-      });
+      const cookie = `${COOKIE}=${await token(env)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=31536000`;
+      if (wantsJson) return new Response(JSON.stringify({ ok: true }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'set-cookie': cookie, ...SEC } });
+      return new Response(null, { status: 303, headers: { location: '/', 'set-cookie': cookie, ...SEC } });
     }
     if (path === '/logout') {
       return new Response(null, { status: 303, headers: { location: '/', 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`, ...SEC } });
