@@ -101,7 +101,7 @@ window.addEventListener('beforeunload', e => {
 });
 function migrate(s) {
   // Tables are rectangles: convert any older round tables.
-  s.charts.forEach(c => c.items.forEach(it => { if (it.type === 'round') { it.type = 'rect'; it.ends = false; } }));
+  s.charts.forEach(c => c.items.forEach(it => { if (it.type === 'round') { it.type = 'rect'; it.ends = false; } normSides(it); }));
   return s;
 }
 function snapshot() {
@@ -147,14 +147,15 @@ function geom(it) {
       break;
     }
     case 'rect': {
-      const endN = it.ends ? Math.min(2, n) : 0;
-      const side = n - endN, top = Math.ceil(side / 2), bot = side - top;
-      const L = Math.max(1.0, Math.max(top, 1) * 0.62), D = 0.6, off = D / 2 + 0.24;
+      normSides(it);
+      const { top: T, right: R, bottom: B, left: Lc } = it.sides;
+      const L = Math.max(1.0, Math.max(T, B, 1) * 0.62), D = Math.max(0.6, Math.max(Lc, R) * 0.48);
+      const offY = D / 2 + 0.24, offX = L / 2 + 0.24;
       shape = { kind: 'rect', w: L, h: D };
-      for (let i = 0; i < top; i++) local.push([-L / 2 + (i + 0.5) * L / top, -off, 0, -1]);
-      if (endN >= 1) local.push([L / 2 + 0.24, 0, 1, 0]);
-      for (let i = bot - 1; i >= 0; i--) local.push([-L / 2 + (i + 0.5) * L / bot, off, 0, 1]);
-      if (endN >= 2) local.push([-L / 2 - 0.24, 0, -1, 0]);
+      for (let i = 0; i < T; i++) local.push([-L / 2 + (i + 0.5) * L / T, -offY, 0, -1]);
+      for (let i = 0; i < R; i++) local.push([offX, -D / 2 + (i + 0.5) * D / R, 1, 0]);
+      for (let i = B - 1; i >= 0; i--) local.push([-L / 2 + (i + 0.5) * L / B, offY, 0, 1]);
+      for (let i = Lc - 1; i >= 0; i--) local.push([-offX, -D / 2 + (i + 0.5) * D / Lc, -1, 0]);
       break;
     }
     case 'row': {
@@ -173,6 +174,141 @@ function geom(it) {
   });
   const lbl = labelAt ? rot(labelAt[0], labelAt[1], it.rot || 0) : null;
   return { seats, shape, label: lbl ? [it.x + lbl[0], it.y + lbl[1]] : null };
+}
+
+/* ---------------- Seat model: tables keep seats per side ----------------
+   it.seats is one flat list of names, ordered clockwise:
+   top (left→right), right end (top→bottom), bottom (right→left), left end (bottom→top).
+   it.sides holds how many of those seats are on each side.                      */
+const SIDES = ['top', 'right', 'bottom', 'left'];
+function normSides(it) {
+  if (it.type !== 'rect') return;
+  const n = it.seats.length;
+  if (!it.sides) {
+    const endN = it.ends ? Math.min(2, n) : 0, side = n - endN, top = Math.ceil(side / 2);
+    it.sides = { top, right: endN >= 1 ? 1 : 0, bottom: side - top, left: endN >= 2 ? 1 : 0 };
+  }
+  delete it.ends;
+  const sum = SIDES.reduce((a, k) => a + (it.sides[k] || 0), 0);
+  if (sum !== n) { const top = Math.ceil(n / 2); it.sides = { top, right: 0, bottom: n - top, left: 0 }; }
+}
+function sideRanges(it) {
+  let k = 0; const r = {};
+  for (const nm of SIDES) { r[nm] = [k, k + it.sides[nm]]; k += it.sides[nm]; }
+  return r;
+}
+function sideOfIndex(it, i) { const r = sideRanges(it); return SIDES.find(nm => i >= r[nm][0] && i < r[nm][1]); }
+function removeSeatAt(it, i) {
+  const nm = it.type === 'rect' ? sideOfIndex(it, i) : null;
+  const name = it.seats.splice(i, 1)[0];
+  if (nm) it.sides[nm]--;
+  return name;
+}
+function insertSeat(it, side, k, name) {
+  if (it.type === 'rect') {
+    const r = sideRanges(it)[side];
+    const idx = r[0] + clamp(k, 0, it.sides[side]);
+    it.seats.splice(idx, 0, name); it.sides[side]++;
+    return idx;
+  }
+  const idx = clamp(k, 0, it.seats.length);
+  it.seats.splice(idx, 0, name);
+  return idx;
+}
+function addSideSeat(it, side) { insertSeat(it, side, it.sides[side], ''); }
+function removeSideSeat(it, side) {
+  if (!it.sides[side]) return;
+  const [a, b] = sideRanges(it)[side];
+  let idx = b - 1;
+  for (let j = b - 1; j >= a; j--) if (!(it.seats[j] || '').trim()) { idx = j; break; } // prefer an empty chair
+  it.seats.splice(idx, 1); it.sides[side]--;
+}
+function growSide(it) {
+  const s = it.sides;
+  if (s.top > 0 && s.bottom === 0) return 'top';
+  if (s.bottom > 0 && s.top === 0) return 'bottom';
+  if (!s.top && !s.bottom) return (s.left || s.right) ? (s.left <= s.right ? 'left' : 'right') : 'top';
+  return s.bottom < s.top ? 'bottom' : 'top';
+}
+function shrinkSide(it) {
+  const c = ['top', 'bottom', 'right', 'left'].filter(n => it.sides[n] > 0);
+  return c.length ? c.sort((a, b) => it.sides[b] - it.sides[a])[0] : null;
+}
+function resizeSeats(it, n) {
+  if (it.type === 'rect') {
+    n = clamp(n, 0, 40);
+    while (it.seats.length < n) addSideSeat(it, growSide(it));
+    while (it.seats.length > n) removeSideSeat(it, shrinkSide(it));
+    return;
+  }
+  n = clamp(n, 1, 40);
+  const s = it.seats.slice(0, n);
+  while (s.length < n) s.push('');
+  it.seats = s;
+}
+function applyPreset(it, preset) {
+  const n = it.seats.length;
+  if (preset === 'one') it.sides = { top: n, right: 0, bottom: 0, left: 0 };
+  else if (preset === 'around' && n >= 4) { const r = n - 2, t = Math.ceil(r / 2); it.sides = { top: t, right: 1, bottom: r - t, left: 1 }; }
+  else { const t = Math.ceil(n / 2); it.sides = { top: t, right: 0, bottom: n - t, left: 0 }; }
+}
+function currentPreset(it) {
+  const s = it.sides;
+  if (s.left || s.right) return 'around';
+  if (!s.top || !s.bottom) return 'one';
+  return 'both';
+}
+
+/* ---- Where would a dragged seat land? ---- */
+function toLocal(it, x, y) { return rot(x - it.x, y - it.y, -(it.rot || 0)); }
+function findSlot(c, p, src) {
+  let best = null;
+  for (const it of c.items) {
+    if (it.type === 'rect') {
+      const { w: L, h: D } = geom(it).shape;
+      const [lx, ly] = toLocal(it, p.x, p.y);
+      const ex = Math.abs(lx) - L / 2, ey = Math.abs(ly) - D / 2;
+      const score = Math.max(ex, ey);
+      if (score > 0.55 || (best && score >= best.score)) continue;
+      const side = ey >= ex ? (ly < 0 ? 'top' : 'bottom') : (lx > 0 ? 'right' : 'left');
+      const [a, b] = sideRanges(it)[side];
+      const g = geom(it);
+      let k = 0;
+      for (let j = a; j < b; j++) {
+        if (it.id === src.id && j === src.i) continue;
+        const [sx, sy] = toLocal(it, g.seats[j].x, g.seats[j].y);
+        if ((side === 'top' && sx < lx) || (side === 'bottom' && sx > lx) || (side === 'right' && sy < ly) || (side === 'left' && sy > ly)) k++;
+      }
+      best = { id: it.id, side, k, score };
+    } else if (it.type === 'row') {
+      if (it.id === src.id && it.seats.length === 1) continue;
+      const n = it.seats.length, half = (n - 1) / 2 * 0.46;
+      const [lx, ly] = toLocal(it, p.x, p.y);
+      const score = Math.max(Math.abs(ly) - 0.12, Math.abs(lx) - half - 0.3);
+      if (score > 0.4 || (best && score >= best.score)) continue;
+      const g = geom(it);
+      let k = 0;
+      for (let j = 0; j < n; j++) {
+        if (it.id === src.id && j === src.i) continue;
+        if (toLocal(it, g.seats[j].x, g.seats[j].y)[0] < lx) k++;
+      }
+      best = { id: it.id, side: null, k, score };
+    }
+  }
+  return best;
+}
+/* Move one seat (with its guest) to a slot, or let it stand alone at p. */
+function applySeatMove(c, src, slot, p) {
+  const s = c.items.find(x => x.id === src.id);
+  const name = s.seats[src.i];
+  if (!slot && s.type === 'seat') { s.x = snap(p.x); s.y = snap(p.y); keepOnPage(s); return { id: s.id, i: 0 }; }
+  removeSeatAt(s, src.i);
+  if (s.type === 'seat' || (s.type === 'row' && !s.seats.length)) c.items = c.items.filter(x => x !== s);
+  const t = slot && c.items.find(x => x.id === slot.id);
+  if (t) return { id: t.id, i: insertSeat(t, slot.side, slot.k, name) };
+  const ns = { id: uid(), type: 'seat', x: snap(p.x), y: snap(p.y), rot: 0, seats: [name] };
+  keepOnPage(ns); c.items.push(ns);
+  return { id: ns.id, i: 0 };
 }
 
 function bbox(it) {
@@ -227,12 +363,13 @@ function seatLabelSVG(s, name) {
   return `<text x="${r3(x)}" y="${r3(y)}" font-size="0.1" fill="${COLORS.ink}" text-anchor="${anchor}" font-weight="500" pointer-events="none">${tspans}</text>`;
 }
 
-function chairSVG(s, i, name, hit) {
+function chairSVG(s, i, name, hit, lifted) {
   const ang = Math.atan2(s.ny, s.nx) * 180 / Math.PI;
   const { d, w } = CHAIR;
   const tf = `translate(${r3(s.x)} ${r3(s.y)}) rotate(${r3(ang)})`;
   const filled = !!name;
   let out = '';
+  if (lifted) out += `<rect x="${-d / 2 - 0.08}" y="${-w / 2 - 0.08}" width="${d + 0.16}" height="${w + 0.16}" rx="0.12" transform="${tf}" fill="${COLORS.sel}" fill-opacity="0.18" stroke="${COLORS.sel}" stroke-width="0.016"/>`;
   if (hit) out += `<rect x="${-d / 2 - 0.07}" y="${-w / 2 - 0.07}" width="${d + 0.14}" height="${w + 0.14}" rx="0.11" transform="${tf}" fill="${COLORS.hit}" opacity="0.6"/>`;
   // seat cushion + backrest on the side away from the table
   out += `<g transform="${tf}" class="seat-c" data-seat="${i}">
@@ -259,10 +396,14 @@ function itemSVG(it, opts) {
   } else if (g.shape && g.shape.kind === 'circle') {
     out.push(`<circle cx="${r3(it.x)}" cy="${r3(it.y)}" r="${r3(g.shape.r)}" fill="${COLORS.table}" stroke="${COLORS.tableStroke}" stroke-width="0.02"/>`);
   }
+  if (it.type === 'row' && !opts.print) {
+    const half = (it.seats.length - 1) / 2 * 0.46 + 0.26;
+    out.push(`<rect class="bench" x="${r3(-half)}" y="-0.22" width="${r3(half * 2)}" height="0.44" rx="0.13" transform="${tf}" fill="#f1f5f9" stroke="#dbe3ec" stroke-width="0.01"/>`);
+  }
   g.seats.forEach((s, i) => {
     const name = (it.seats[i] || '').trim();
     const hit = !opts.print && q && name && name.toLowerCase().includes(q);
-    out.push(chairSVG(s, i, name, hit));
+    out.push(chairSVG(s, i, name, hit, opts.hl && opts.hl.id === it.id && opts.hl.i === i));
     if (name) out.push(seatLabelSVG(s, name));
   });
   if ((it.type === 'rect' || it.type === 'round') && it.label) {
@@ -321,7 +462,7 @@ function chartSVG(c, opts = {}) {
 
 /* ---------------- Render: canvas / sidebar / inspector ---------------- */
 function renderCanvas() {
-  $('#paper-wrap').innerHTML = chartSVG(chart());
+  $('#paper-wrap').innerHTML = seatPreview ? chartSVG(seatPreview.chart, { hl: seatPreview.hl }) : chartSVG(chart());
   $('#btn-zoom-fit').textContent = Math.round(zoom * 100) + '%';
   $('#empty').hidden = chart().items.length > 0;
   renderCtxBar();
@@ -367,11 +508,16 @@ function renderInspector() {
     parts.push(`<div class="field"><label>Text</label><input class="inp" data-field="text" value="${esc(it.text || '')}"></div>`);
     parts.push(`<div class="row2"><div class="field"><label>Size (pt)</label>${stepper('size', it.size || 18, 6, 96)}</div><div class="field"><span class="lbl">&nbsp;</span><label class="check"><input type="checkbox" data-field="bold" ${it.bold ? 'checked' : ''}> Bold</label></div></div>`);
   }
-  if (['round', 'rect', 'row'].includes(it.type)) {
+  if (it.type === 'row') {
     parts.push(`<div class="field"><label>Number of seats</label>${stepper('count', it.seats.length, 1, 40)}</div>`);
   }
   if (it.type === 'rect') {
-    parts.push(`<label class="check"><input type="checkbox" data-field="ends" ${it.ends ? 'checked' : ''}> Seats at the ends</label>`);
+    const sd = side => `<div class="ss"><button data-side="${side}" data-d="-1" aria-label="Remove seat (${side})" ${it.sides[side] ? '' : 'disabled'}>−</button><span>${it.sides[side]}</span><button data-side="${side}" data-d="1" aria-label="Add seat (${side})">+</button></div>`;
+    const pr = currentPreset(it);
+    parts.push(`<div class="field"><span class="lbl">Seat layout</span>
+      <div class="seg">${[['both', 'Both sides'], ['one', 'One side'], ['around', 'All around']].map(([k, l]) => `<button data-preset="${k}" class="${pr === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div class="side-editor"><div class="se-top">${sd('top')}</div><div class="se-left">${sd('left')}</div><div class="se-table"><b>${it.seats.length}</b><span>seats</span></div><div class="se-right">${sd('right')}</div><div class="se-bottom">${sd('bottom')}</div></div>
+      <p class="hint-sm">Tip: drag any chair to another table, a row, or anywhere on the page.</p></div>`);
   }
   if (it.type === 'area') {
     parts.push(`<div class="row2"><div class="field"><label>Width (in)</label><input class="inp" type="number" step="0.25" min="0.25" data-field="w" value="${it.w}"></div><div class="field"><label>Height (in)</label><input class="inp" type="number" step="0.25" min="0.25" data-field="h" value="${it.h}"></div></div>`);
@@ -441,7 +587,7 @@ function freeSpot(it) {
 }
 function addItem(type, at) {
   const it = { id: uid(), type, x: 0, y: 0, rot: 0 };
-  if (type === 'rect') { it.label = 'Table ' + nextTableNumber(); it.seats = Array(8).fill(''); it.ends = false; }
+  if (type === 'rect') { it.label = 'Table ' + nextTableNumber(); it.seats = Array(8).fill(''); it.sides = { top: 4, right: 0, bottom: 4, left: 0 }; }
   if (type === 'row') { it.label = ''; it.seats = Array(6).fill(''); }
   if (type === 'seat') { it.seats = ['']; }
   if (type === 'area') { it.label = 'Stage'; it.w = 3; it.h = 1.25; }
@@ -482,13 +628,27 @@ $('#paper-wrap').addEventListener('pointerdown', e => {
   if (changed) { renderCanvas(); renderInspector(); }
   if (drag.seat !== null) highlightSeatRow(drag.seat, false);
 });
+let seatPreview = null; // { chart, hl:{id,i} } while a seat is being dragged
 window.addEventListener('pointermove', e => {
   if (!drag) return;
   const it = findItem(drag.id); if (!it) return;
   const p = svgPoint(e);
   const dx = p.x - drag.sx, dy = p.y - drag.sy;
-  if (!drag.moved && Math.hypot(dx, dy) < 0.04) return;
-  if (!drag.moved) { drag.moved = true; undoStack.push(drag.pre); redoStack = []; updateUndoButtons(); closeSeatPop(); document.body.classList.add('dragging'); }
+  if (!drag.moved && Math.hypot(dx, dy) < (drag.seat !== null ? 0.07 : 0.04)) return;
+  if (!drag.moved) { drag.moved = true; closeSeatPop(); document.body.classList.add('dragging'); }
+  if (drag.seat !== null) {
+    // Dragging one seat: preview where it would land (snapped to a table side / row, or on its own)
+    const src = { id: drag.id, i: drag.seat };
+    const at = it.type === 'seat' ? { x: drag.ox + dx, y: drag.oy + dy } : p;
+    const slot = findSlot(chart(), at, src);
+    const c = JSON.parse(JSON.stringify(chart()));
+    const hl = applySeatMove(c, src, slot, at);
+    drag.drop = { slot, at };
+    seatPreview = { chart: c, hl };
+    renderCanvas();
+    return;
+  }
+  if (!drag.pushed) { drag.pushed = true; undoStack.push(drag.pre); redoStack = []; updateUndoButtons(); }
   it.x = snap(drag.ox + dx); it.y = snap(drag.oy + dy);
   keepOnPage(it);
   renderCanvas();
@@ -497,10 +657,19 @@ window.addEventListener('pointerup', () => {
   if (!drag) return;
   const d = drag; drag = null;
   document.body.classList.remove('dragging');
-  if (d.moved) { save(); renderCtxBar(); }
+  if (d.moved && d.seat !== null && d.drop) {
+    seatPreview = null;
+    undoStack.push(d.pre); redoStack = []; updateUndoButtons();
+    const res = applySeatMove(chart(), { id: d.id, i: d.seat }, d.drop.slot, d.drop.at);
+    sel = res.id;
+    save(); renderAll();
+    return;
+  }
+  seatPreview = null;
+  if (d.moved) { save(); renderCanvas(); }
   else if (d.seat !== null) openSeatPop(d.id, d.seat);
 });
-window.addEventListener('pointercancel', () => { if (drag) { if (drag.moved) save(); drag = null; document.body.classList.remove('dragging'); renderCtxBar(); } });
+window.addEventListener('pointercancel', () => { if (drag) { if (drag.pushed) save(); drag = null; seatPreview = null; document.body.classList.remove('dragging'); renderCanvas(); } });
 $('#paper-wrap').addEventListener('dblclick', e => {
   const c = e.target.closest('.seat-c');
   const g = e.target.closest('.item');
@@ -562,7 +731,6 @@ insp.addEventListener('change', e => {
   if (t.dataset.chartField === 'paper') { mutate(() => { chart().paper = t.value; }); fitZoom(); return; }
   const it = sel && findItem(sel);
   if (!it) return;
-  if (t.dataset.field === 'ends') mutate(() => { it.ends = t.checked; });
   if (t.dataset.field === 'bold') mutate(() => { it.bold = t.checked; });
   if (t.dataset.field === 'count') renderInspector();
   editSnap = false;
@@ -571,6 +739,12 @@ insp.addEventListener('click', e => {
   const b = e.target.closest('button, [data-goto]');
   if (!b) return;
   const it = sel && findItem(sel);
+  if (b.dataset.side) {
+    const side = b.dataset.side;
+    mutate(() => { +b.dataset.d > 0 ? addSideSeat(it, side) : removeSideSeat(it, side); });
+    return;
+  }
+  if (b.dataset.preset) { mutate(() => applyPreset(it, b.dataset.preset)); return; }
   if (b.dataset.step) {
     const f = b.dataset.step, d = +b.dataset.d;
     if (f === 'count') { mutate(() => setSeatCount(it, it.seats.length + d, true)); }
@@ -606,10 +780,7 @@ insp.addEventListener('click', e => {
   }
 });
 function setSeatCount(it, n, rerenderInsp) {
-  n = clamp(n, 1, it.type === 'row' ? 40 : 30);
-  const s = it.seats.slice(0, n);
-  while (s.length < n) s.push('');
-  it.seats = s;
+  resizeSeats(it, n);
   save(); renderCanvas(); renderSidebar();
   if (rerenderInsp) renderInspector();
 }
@@ -721,6 +892,7 @@ $('#import-file').addEventListener('change', async e => {
     if (!data || !Array.isArray(data.charts) || !data.charts.length) throw new Error('bad');
     const replace = confirm('Replace your current charts with the imported ones?\n\nOK = replace · Cancel = add them alongside your current charts');
     mutate(() => {
+      migrate(data);
       if (replace) state = data;
       else {
         data.charts.forEach(c => { c.id = uid(); state.charts.push(c); });
@@ -981,10 +1153,10 @@ function openPaste() {
 $('#paste-go').addEventListener('click', () => {
   const it = sel && findItem(sel); if (!it) return;
   const names = $('#paste-text').value.split(/[\n,;]+/).map(n => n.trim()).filter(Boolean);
-  const max = it.type === 'row' ? 40 : 30;
+  const max = it.type === 'seat' ? 1 : 40;
   mutate(() => {
-    const n = clamp(Math.max(it.seats.length, names.length), 1, max);
-    it.seats = Array.from({ length: n }, (_, k) => names[k] || '');
+    resizeSeats(it, clamp(Math.max(it.seats.length, names.length), 1, max));
+    it.seats = it.seats.map((_, k) => names[k] || '');
   });
   closeModal('paste-modal');
   toast(`${Math.min(names.length, max)} ${names.length === 1 ? 'guest' : 'guests'} added to ${itemDisplayName(it)}`, true);
@@ -1055,7 +1227,7 @@ function starterLayout() {
   const [W] = paperDims(c);
   c.items.push({ id: uid(), type: 'area', x: W / 2, y: 1.75, rot: 0, label: 'Head Table Area', w: 4.5, h: 0.6 });
   [[W / 2 - 3, 3.9], [W / 2, 3.9], [W / 2 + 3, 3.9], [W / 2 - 1.5, 6.3], [W / 2 + 1.5, 6.3]].forEach(([x, y], i) => {
-    c.items.push({ id: uid(), type: 'rect', x, y, rot: 0, label: 'Table ' + (i + 1), seats: Array(8).fill(''), ends: false });
+    c.items.push({ id: uid(), type: 'rect', x, y, rot: 0, label: 'Table ' + (i + 1), seats: Array(8).fill(''), sides: { top: 4, right: 0, bottom: 4, left: 0 } });
   });
 }
 async function boot() {
