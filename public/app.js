@@ -26,11 +26,11 @@ const SEAT_R = 0.17;
 const PX = 96; // screen px per inch at 100%
 const TYPE_NAMES = { round: 'Round table', rect: 'Table', row: 'Row of seats', seat: 'Single seat', area: 'Area', text: 'Text label' };
 const COLORS = {
-  ink: '#1b2430', ink2: '#4a5563', ink3: '#8a94a3',
-  table: '#eef3f9', tableStroke: '#1f3a5f',
-  seat: '#ffffff', seatStroke: '#5b6776', seatFill: '#1f3a5f',
-  area: '#f3f5f8', areaStroke: '#9aa4b2',
-  sel: '#2f6fb3', hit: '#f2b705',
+  ink: '#1d2433', ink2: '#5a6372', ink3: '#97a0ad',
+  table: '#fbf8f1', tableStroke: '#22324d', gold: '#b8975a',
+  seat: '#ffffff', seatStroke: '#aab2bf', seatFill: '#22324d',
+  area: '#f7f4ee', areaStroke: '#cbbfa5', areaInk: '#7a6d52',
+  sel: '#3b6fd8', hit: '#f5c443',
 };
 
 /* ---------------- State ---------------- */
@@ -148,7 +148,7 @@ function geom(it) {
     case 'rect': {
       const endN = it.ends ? Math.min(2, n) : 0;
       const side = n - endN, top = Math.ceil(side / 2), bot = side - top;
-      const L = Math.max(0.9, Math.max(top, 1) * 0.48), D = 0.6, off = D / 2 + 0.24;
+      const L = Math.max(1.0, Math.max(top, 1) * 0.62), D = 0.6, off = D / 2 + 0.24;
       shape = { kind: 'rect', w: L, h: D };
       for (let i = 0; i < top; i++) local.push([-L / 2 + (i + 0.5) * L / top, -off, 0, -1]);
       if (endN >= 1) local.push([L / 2 + 0.24, 0, 1, 0]);
@@ -203,68 +203,86 @@ function initials(name) {
 }
 function nameLines(name) {
   const t = name.trim();
-  if (t.length <= 11 || !t.includes(' ')) return [t];
+  if (!t.includes(' ')) return [t];
   const i = t.indexOf(' ');
   return [t.slice(0, i), t.slice(i + 1)];
 }
 
+const SERIF = "'Playfair Display', Georgia, 'Times New Roman', serif";
+const SANS = "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+const CHAIR = { d: 0.24, w: 0.3 }; // depth (toward table) × width
+
 function seatLabelSVG(s, name) {
   const lines = nameLines(name);
-  const d = SEAT_R + 0.05;
+  const d = CHAIR.d / 2 + 0.07;
   const x = s.x + s.nx * d, y = s.y + s.ny * d;
   const anchor = s.nx > 0.38 ? 'start' : s.nx < -0.38 ? 'end' : 'middle';
-  const LH = 1.08;
+  const LH = 1.12;
   let first;
   if (s.ny > 0.38) first = 0.85;
   else if (s.ny < -0.38) first = -0.3 - (lines.length - 1) * LH;
   else first = 0.35 - (lines.length - 1) * LH / 2;
   const tspans = lines.map((l, i) => `<tspan x="${r3(x)}" dy="${i === 0 ? first : LH}em">${esc(l)}</tspan>`).join('');
-  return `<text x="${r3(x)}" y="${r3(y)}" font-size="0.105" fill="${COLORS.ink}" text-anchor="${anchor}" font-weight="500">${tspans}</text>`;
+  return `<text x="${r3(x)}" y="${r3(y)}" font-size="0.1" fill="${COLORS.ink}" text-anchor="${anchor}" font-weight="500" pointer-events="none">${tspans}</text>`;
+}
+
+function chairSVG(s, i, name, hit) {
+  const ang = Math.atan2(s.ny, s.nx) * 180 / Math.PI;
+  const { d, w } = CHAIR;
+  const tf = `translate(${r3(s.x)} ${r3(s.y)}) rotate(${r3(ang)})`;
+  const filled = !!name;
+  let out = '';
+  if (hit) out += `<rect x="${-d / 2 - 0.07}" y="${-w / 2 - 0.07}" width="${d + 0.14}" height="${w + 0.14}" rx="0.11" transform="${tf}" fill="${COLORS.hit}" opacity="0.6"/>`;
+  // seat cushion + backrest on the side away from the table
+  out += `<g transform="${tf}" class="seat-c" data-seat="${i}">
+    <rect x="${-d / 2}" y="${-w / 2}" width="${d}" height="${w}" rx="0.065" fill="${filled ? COLORS.seatFill : COLORS.seat}" stroke="${filled ? COLORS.seatFill : COLORS.seatStroke}" stroke-width="0.014"/>
+    <rect x="${d / 2 - 0.05}" y="${-w / 2 + 0.03}" width="0.035" height="${w - 0.06}" rx="0.017" fill="${filled ? COLORS.gold : COLORS.seatStroke}" opacity="${filled ? 0.95 : 0.55}" pointer-events="none"/>
+  </g>`;
+  if (filled) out += `<text x="${r3(s.x - s.nx * 0.015)}" y="${r3(s.y - s.ny * 0.015)}" dy="0.36em" font-size="0.085" font-weight="600" letter-spacing="0.004" fill="#fff" text-anchor="middle" pointer-events="none">${esc(initials(name))}</text>`;
+  return out;
 }
 
 function itemSVG(it, opts) {
   const g = geom(it);
   const out = [];
   const q = search.trim().toLowerCase();
-  // shape
-  if (g.shape && it.type !== 'area') {
-    if (g.shape.kind === 'circle') out.push(`<circle cx="${r3(it.x)}" cy="${r3(it.y)}" r="${r3(g.shape.r)}" fill="${COLORS.table}" stroke="${COLORS.tableStroke}" stroke-width="0.02"/>`);
-    else out.push(`<rect x="${r3(-g.shape.w / 2)}" y="${r3(-g.shape.h / 2)}" width="${r3(g.shape.w)}" height="${r3(g.shape.h)}" rx="0.04" transform="translate(${r3(it.x)} ${r3(it.y)}) rotate(${it.rot || 0})" fill="${COLORS.table}" stroke="${COLORS.tableStroke}" stroke-width="0.02"/>`);
-  }
+  const tf = `translate(${r3(it.x)} ${r3(it.y)}) rotate(${it.rot || 0})`;
   if (it.type === 'area') {
-    out.push(`<rect x="${r3(-it.w / 2)}" y="${r3(-it.h / 2)}" width="${r3(it.w)}" height="${r3(it.h)}" rx="0.05" transform="translate(${r3(it.x)} ${r3(it.y)}) rotate(${it.rot || 0})" fill="${COLORS.area}" stroke="${COLORS.areaStroke}" stroke-width="0.018" stroke-dasharray="0.08 0.05"/>`);
-    if (it.label) out.push(`<text x="${r3(it.x)}" y="${r3(it.y)}" dy="0.35em" font-size="0.17" font-weight="600" letter-spacing="0.02" fill="${COLORS.ink2}" text-anchor="middle">${esc(it.label.toUpperCase())}</text>`);
+    out.push(`<rect x="${r3(-it.w / 2)}" y="${r3(-it.h / 2)}" width="${r3(it.w)}" height="${r3(it.h)}" rx="0.06" transform="${tf}" fill="${COLORS.area}" stroke="${COLORS.areaStroke}" stroke-width="0.016" stroke-dasharray="0.07 0.045"/>`);
+    if (it.label) out.push(`<text x="${r3(it.x)}" y="${r3(it.y)}" dy="0.36em" font-size="0.13" font-weight="600" letter-spacing="0.045" fill="${COLORS.areaInk}" text-anchor="middle">${esc(it.label.toUpperCase())}</text>`);
+  } else if (g.shape && g.shape.kind === 'rect') {
+    const { w, h } = g.shape, ins = 0.045;
+    out.push(`<rect x="${r3(-w / 2)}" y="${r3(-h / 2)}" width="${r3(w)}" height="${r3(h)}" rx="0.07" transform="${tf}" fill="${COLORS.table}" stroke="${COLORS.tableStroke}" stroke-width="0.02"/>`);
+    out.push(`<rect x="${r3(-w / 2 + ins)}" y="${r3(-h / 2 + ins)}" width="${r3(w - 2 * ins)}" height="${r3(h - 2 * ins)}" rx="0.04" transform="${tf}" fill="none" stroke="${COLORS.gold}" stroke-width="0.008" opacity="0.8"/>`);
+  } else if (g.shape && g.shape.kind === 'circle') {
+    out.push(`<circle cx="${r3(it.x)}" cy="${r3(it.y)}" r="${r3(g.shape.r)}" fill="${COLORS.table}" stroke="${COLORS.tableStroke}" stroke-width="0.02"/>`);
   }
-  // seats
   g.seats.forEach((s, i) => {
     const name = (it.seats[i] || '').trim();
-    const hit = q && name && name.toLowerCase().includes(q);
-    if (hit && !opts.print) out.push(`<circle cx="${r3(s.x)}" cy="${r3(s.y)}" r="${SEAT_R + 0.07}" fill="${COLORS.hit}" opacity="0.55"/>`);
-    out.push(`<circle class="seat-c" data-seat="${i}" cx="${r3(s.x)}" cy="${r3(s.y)}" r="${SEAT_R}" fill="${name ? COLORS.seatFill : COLORS.seat}" stroke="${name ? COLORS.seatFill : COLORS.seatStroke}" stroke-width="0.016"/>`);
-    if (name) out.push(`<text x="${r3(s.x)}" y="${r3(s.y)}" dy="0.36em" font-size="0.1" font-weight="600" fill="#fff" text-anchor="middle" pointer-events="none">${esc(initials(name))}</text>`);
-    else if (!opts.print || opts.numbers) out.push(`<text x="${r3(s.x)}" y="${r3(s.y)}" dy="0.36em" font-size="0.09" fill="${COLORS.ink3}" text-anchor="middle" pointer-events="none">${i + 1}</text>`);
+    const hit = !opts.print && q && name && name.toLowerCase().includes(q);
+    out.push(chairSVG(s, i, name, hit));
     if (name) out.push(seatLabelSVG(s, name));
   });
-  // table label
-  if ((it.type === 'round' || it.type === 'rect') && it.label) {
-    const fs = it.type === 'round' ? clamp(geom(it).shape.r * 0.32, 0.11, 0.2) : 0.14;
-    out.push(`<text x="${r3(it.x)}" y="${r3(it.y)}" dy="0.36em" font-size="${r3(fs)}" font-weight="700" fill="${COLORS.tableStroke}" text-anchor="middle">${esc(it.label)}</text>`);
+  if ((it.type === 'rect' || it.type === 'round') && it.label) {
+    const filled = it.seats.filter(x => (x || '').trim()).length;
+    out.push(`<text x="${r3(it.x)}" y="${r3(it.y)}" dy="0.05em" font-family="${SERIF}" font-size="0.155" font-weight="600" fill="${COLORS.tableStroke}" text-anchor="middle">${esc(it.label)}</text>`);
+    out.push(`<text x="${r3(it.x)}" y="${r3(it.y)}" dy="1.75em" font-size="0.068" font-weight="600" letter-spacing="0.012" fill="${COLORS.ink3}" text-anchor="middle">${opts.print ? `${it.seats.length} SEATS` : `${filled} / ${it.seats.length} SEATED`}</text>`);
   }
   if (it.type === 'row' && it.label && g.label) {
-    out.push(`<text x="${r3(g.label[0])}" y="${r3(g.label[1])}" dy="0.36em" font-size="0.12" font-weight="700" fill="${COLORS.tableStroke}" text-anchor="middle">${esc(it.label)}</text>`);
+    out.push(`<text x="${r3(g.label[0])}" y="${r3(g.label[1])}" dy="0.36em" font-family="${SERIF}" font-size="0.13" font-weight="600" fill="${COLORS.tableStroke}" text-anchor="middle">${esc(it.label)}</text>`);
   }
   if (it.type === 'text') {
     const fs = (it.size || 18) / 72;
-    out.push(`<text x="${r3(it.x)}" y="${r3(it.y)}" dy="0.35em" font-size="${r3(fs)}" font-weight="${it.bold ? 700 : 500}" fill="${COLORS.ink}" text-anchor="middle" transform="rotate(${it.rot || 0} ${r3(it.x)} ${r3(it.y)})">${esc(it.text || 'Text')}</text>`);
+    out.push(`<text x="${r3(it.x)}" y="${r3(it.y)}" dy="0.35em" font-family="${SERIF}" font-size="${r3(fs)}" font-weight="${it.bold ? 700 : 500}" fill="${COLORS.ink}" text-anchor="middle" transform="rotate(${it.rot || 0} ${r3(it.x)} ${r3(it.y)})">${esc(it.text || 'Text')}</text>`);
   }
-  // selection
   let selBox = '';
   if (!opts.print && sel === it.id) {
-    const b = bbox(it), p = 0.08;
-    selBox = `<rect x="${r3(b.x1 - p)}" y="${r3(b.y1 - p)}" width="${r3(b.x2 - b.x1 + 2 * p)}" height="${r3(b.y2 - b.y1 + 2 * p)}" fill="none" stroke="${COLORS.sel}" stroke-width="0.015" stroke-dasharray="0.06 0.04" rx="0.04" pointer-events="none"/>`;
+    const b = bbox(it), p = 0.09, x1 = b.x1 - p, y1 = b.y1 - p, x2 = b.x2 + p, y2 = b.y2 + p, k = 0.05;
+    selBox = `<rect x="${r3(x1)}" y="${r3(y1)}" width="${r3(x2 - x1)}" height="${r3(y2 - y1)}" rx="0.06" fill="${COLORS.sel}" fill-opacity="0.045" stroke="${COLORS.sel}" stroke-width="0.013" pointer-events="none"/>` +
+      [[x1, y1], [x2, y1], [x1, y2], [x2, y2]].map(([x, y]) => `<rect x="${r3(x - k / 2)}" y="${r3(y - k / 2)}" width="${k}" height="${k}" rx="0.012" fill="#fff" stroke="${COLORS.sel}" stroke-width="0.012" pointer-events="none"/>`).join('');
   }
   const hitBox = !opts.print ? (() => { const b = bbox(it); return `<rect x="${r3(b.x1)}" y="${r3(b.y1)}" width="${r3(b.x2 - b.x1)}" height="${r3(b.y2 - b.y1)}" fill="transparent"/>`; })() : '';
-  return `<g class="item" data-id="${it.id}">${it.type === 'area' ? '' : hitBox}${out.join('')}${selBox}</g>`;
+  return `<g class="item" data-id="${it.id}">${selBox && it.type !== 'area' ? selBox : ''}${it.type === 'area' ? '' : hitBox}${out.join('')}${it.type === 'area' ? selBox : ''}</g>`;
 }
 
 function chartSVG(c, opts = {}) {
@@ -272,32 +290,31 @@ function chartSVG(c, opts = {}) {
   const parts = [];
   if (!opts.print) {
     if (snapOn) {
-      let grid = '';
-      for (let x = 0.5; x < W; x += 0.5) grid += `M${r3(x)} 0V${r3(H)}`;
-      for (let y = 0.5; y < H; y += 0.5) grid += `M0 ${r3(y)}H${r3(W)}`;
-      parts.push(`<path d="${grid}" stroke="#e9edf2" stroke-width="0.008" fill="none" pointer-events="none"/>`);
+      let dots = '';
+      for (let x = 0.5; x < W; x += 0.5) for (let y = 0.5; y < H; y += 0.5) dots += `M${r3(x)} ${r3(y)}h0`;
+      parts.push(`<path d="${dots}" stroke="#d5dae2" stroke-width="0.022" stroke-linecap="round" fill="none" pointer-events="none"/>`);
     }
-    parts.push(`<rect x="${MARGIN}" y="${MARGIN}" width="${r3(W - 2 * MARGIN)}" height="${r3(H - 2 * MARGIN)}" fill="none" stroke="#c9d3df" stroke-width="0.01" stroke-dasharray="0.05 0.05" pointer-events="none"/>`);
+    parts.push(`<rect x="${MARGIN}" y="${MARGIN}" width="${r3(W - 2 * MARGIN)}" height="${r3(H - 2 * MARGIN)}" fill="none" stroke="#dfe4ea" stroke-width="0.01" stroke-dasharray="0.04 0.05" pointer-events="none"/>`);
   }
   // header
-  let headerBottom = MARGIN;
+  let y = MARGIN;
   if (c.title) {
-    parts.push(`<text x="${r3(W / 2)}" y="${MARGIN + 0.3}" font-size="0.3" font-weight="700" fill="${COLORS.ink}" text-anchor="middle" letter-spacing="-0.004">${esc(c.title)}</text>`);
-    headerBottom = MARGIN + 0.42;
+    parts.push(`<text x="${r3(W / 2)}" y="${r3(y + 0.33)}" font-family="${SERIF}" font-size="0.36" font-weight="600" fill="${COLORS.ink}" text-anchor="middle">${esc(c.title)}</text>`);
+    y += 0.45;
   }
   if (c.subtitle) {
-    const y = c.title ? MARGIN + 0.56 : MARGIN + 0.18;
-    parts.push(`<text x="${r3(W / 2)}" y="${y}" font-size="0.14" fill="${COLORS.ink2}" text-anchor="middle">${esc(c.subtitle)}</text>`);
-    headerBottom = y + 0.12;
+    parts.push(`<text x="${r3(W / 2)}" y="${r3(y + 0.12)}" font-size="0.1" font-weight="600" letter-spacing="0.03" fill="${COLORS.ink2}" text-anchor="middle">${esc(c.subtitle.toUpperCase())}</text>`);
+    y += 0.2;
   }
   if (c.title || c.subtitle) {
-    parts.push(`<line x1="${r3(W / 2 - 0.6)}" x2="${r3(W / 2 + 0.6)}" y1="${r3(headerBottom + 0.08)}" y2="${r3(headerBottom + 0.08)}" stroke="${COLORS.tableStroke}" stroke-width="0.02"/>`);
+    const cy = y + 0.07, cx = W / 2;
+    parts.push(`<path d="M${r3(cx - 0.75)} ${r3(cy)}H${r3(cx - 0.1)}M${r3(cx + 0.1)} ${r3(cy)}H${r3(cx + 0.75)}" stroke="${COLORS.gold}" stroke-width="0.012"/>`);
+    parts.push(`<rect x="${r3(cx - 0.035)}" y="${r3(cy - 0.035)}" width="0.07" height="0.07" transform="rotate(45 ${r3(cx)} ${r3(cy)})" fill="${COLORS.gold}"/>`);
   }
-  // items: areas first so they sit beneath tables
   const items = [...c.items].sort((a, b) => (a.type === 'area' ? 0 : 1) - (b.type === 'area' ? 0 : 1));
   items.forEach(it => parts.push(itemSVG(it, opts)));
   const size = opts.print ? '' : `width="${r3(W * PX * zoom)}" height="${r3(H * PX * zoom)}"`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" class="paper" viewBox="0 0 ${W} ${H}" ${size} font-family="Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif"><rect width="${W}" height="${H}" fill="#fff"/>${parts.join('')}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="paper" viewBox="0 0 ${W} ${H}" ${size} font-family="${SANS}"><rect width="${W}" height="${H}" fill="#fff"/>${parts.join('')}</svg>`;
 }
 
 /* ---------------- Render: canvas / sidebar / inspector ---------------- */
@@ -384,7 +401,7 @@ function chartInspector() {
     <div class="field"><span class="lbl">Orientation</span><div class="seg"><button data-orient="portrait" class="${c.orient === 'portrait' ? 'on' : ''}">Portrait</button><button data-orient="landscape" class="${c.orient === 'landscape' ? 'on' : ''}">Landscape</button></div></div>
     <hr class="divider">
     <div class="stats"><div class="stat"><b>${st.tables}</b><span>Tables</span></div><div class="stat"><b>${st.seats}</b><span>Seats</span></div><div class="stat"><b>${st.seats - st.filled}</b><span>Open</span></div></div>
-    <div class="field"><span class="lbl">${st.filled} guests seated · ${pct}%</span><div class="meter"><i style="width:${pct}%"></i></div></div>
+    <div class="field"><span class="lbl">${st.filled} ${st.filled === 1 ? "guest" : "guests"} seated · ${pct}%</span><div class="meter"><i style="width:${pct}%"></i></div></div>
     ${guests.length ? `<div class="field"><span class="lbl">Guest list</span><div class="guest-list">${guests.map(g => `<div data-goto="${g.id}" data-i="${g.i}"><span>${esc(g.name)}</span><span>${esc(g.where)}</span></div>`).join('')}</div></div>`
       : `<p class="muted">Add a table from the left panel, then select it to enter guest names. Select nothing to return to these chart settings.</p>`}
     <hr class="divider">
@@ -725,7 +742,7 @@ function guestIndexHTML(c) {
     if (L !== letter) { letter = L; rows += `<div class="letter"><span>${esc(L)}</span></div>`; }
     rows += `<div><span>${esc(g.name)}</span><span>${esc(g.where)}</span></div>`;
   });
-  return `<div class="gi"><h1>${esc(c.title || c.name)} — Guest List</h1><p class="sub">${esc(c.subtitle || '')}${c.subtitle ? ' · ' : ''}${guests.length} guests, sorted by last name</p><hr class="rule"><div class="cols">${rows || '<p>No guests entered yet.</p>'}</div></div>`;
+  return `<div class="gi"><h1>${esc(c.title || c.name)}</h1><p class="sub">Guest list${c.subtitle ? ' · ' + esc(c.subtitle) : ''} · ${guests.length} guests</p><hr class="rule"><div class="cols">${rows || '<p>No guests entered yet.</p>'}</div></div>`;
 }
 function buildPrint(which, withIndex) {
   const charts = which === 'all' ? state.charts : [chart()];
